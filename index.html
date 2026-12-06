@@ -501,7 +501,7 @@ const errMsg=e=>ERR_AR[e?.message]||ERR_AR.server;
 async function api(a,body={}){if(!API_URL)throw new ApiErr("no_api");
   let r;try{r=await fetch(API_URL,{method:"POST",body:JSON.stringify({a,...body})})}catch(e){throw new ApiErr("offline")}
   let j;try{j=await r.json()}catch(e){throw new ApiErr("server")}
-  if(j.error){if(a==="teacher"&&j.error==="wrong_pin"&&TTOKEN&&VIEW!=="teacherLock"){setTeacher(null);toast("انتهت جلستكِ. سجّلي الدخول مرة أخرى.");go("teacherLock");throw new ApiErr("login")}throw new ApiErr(j.error)}
+  if(j.error){if(a==="teacher"&&j.error==="wrong_pin"&&TTOKEN&&VIEW!=="teacherLock"){setTeacher(null);toast("انتهت جلستكِ. سجّلي الدخول مرة أخرى.");go("teacherLock");throw new ApiErr("login")}const er=new ApiErr(j.error);er.j=j;throw er}
   return j}
 const pinOf=s=>S.accounts[s]?.pin||"";
 /* progress sync: changes are sent to the sheet 20 seconds after the last save, and right away when the page is hidden */
@@ -513,8 +513,10 @@ function sheetSummary(){const pr=P();const v=Object.values(pr.M).map(x=>status(x
     sp:Object.keys(pr.PR).filter(k=>pr.PR[k].support).map(k=>D.skills[k]?.ar||k).join("، "),st:pr.streak.count,la:pr.lastActive}}
 async function syncNow(){clearTimeout(syncTimer);syncTimer=null;const p=S.current&&S.profiles[S.current];if(!p||!p.serial||!D)return false;
   try{const j=await api("save",{serial:p.serial,pin:pinOf(p.serial),data:p,report:reportObj(),sum:sheetSummary(),skills:Object.keys(D.skills).map(k=>[k,D.skills[k].ar,secOf(k)])});syncState={at:new Date(),ok:!!j.ok};return !!j.ok}
-  catch(e){syncState={at:new Date(),ok:false};if(e.message==="wrong_login")signOut("تغيّر رمزكِ. ادخلي بالرمز الجديد من معلمتكِ.");return false}}
+  catch(e){syncState={at:new Date(),ok:false};if(e.message==="reset")applyReset(p,e.j?.reset);else if(e.message==="wrong_login")signOut("تغيّر رمزكِ. ادخلي بالرمز الجديد من معلمتكِ.");return false}}
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"&&syncTimer)syncNow()});
+/* the teacher reset this student in the sheet: drop the old progress on this device and start fresh */
+function applyReset(p,rs){if(!p||!rs)return;const {id,serial,name,cls}=p;delete S.profiles[id];newProfile(name,cls,{id,serial,resetSeen:rs});toast("صفّرت معلمتكِ تقدمكِ، ستبدئين من جديد.");go("home")}
 function signOut(msg){S.current=null;save();if(msg)toast(msg);go("welcome")}
 const LOGO='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/></svg>';
 function gateArt(title,text,mood="hello"){
@@ -533,10 +535,10 @@ async function login(s,pin,btn){
   const done=()=>{if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=lab}};
   let j;try{j=await api("load",{serial:s,pin})}catch(e){done();if(e.message==="wrong_login"&&S.accounts[s]){delete S.accounts[s];save()}throw e}
   S.accounts[s]={serial:s,name:j.name,pin};
-  const id="n"+s;const local=S.profiles[id];
+  const id="n"+s;const rs=j.reset||0;if(S.profiles[id]&&(S.profiles[id].resetSeen||0)<rs)delete S.profiles[id];const local=S.profiles[id];
   if(j.data&&(!local||(j.data.savedAt||"")>(local.savedAt||"")))S.profiles[id]={...j.data,id};
   else if(!local)newProfile(j.name,j.cls,{id,serial:s});
-  const p=S.profiles[id];p.name=j.name;p.cls=j.cls;p.serial=s;p.lastActive=today();
+  const p=S.profiles[id];p.resetSeen=Math.max(p.resetSeen||0,rs);p.name=j.name;p.cls=j.cls;p.serial=s;p.lastActive=today();
   S.current=id;save();go("home");
 }
 
@@ -1136,7 +1138,7 @@ new MutationObserver(()=>{for(const c of document.querySelectorAll(".stack td:no
   go(S.current?"home":"welcome");
   /* the teacher may have removed the student or changed her code: check quietly */
   const p=S.current&&P();
-  if(p)api("login",{serial:p.serial,pin:pinOf(p.serial)}).then(j=>{if(j.name!==p.name||j.cls!==p.cls){p.name=j.name;p.cls=j.cls;save();if(VIEW==="home")render()}})
+  if(p)api("login",{serial:p.serial,pin:pinOf(p.serial)}).then(j=>{if((j.reset||0)>(p.resetSeen||0))return applyReset(p,j.reset);if(j.name!==p.name||j.cls!==p.cls){p.name=j.name;p.cls=j.cls;save();if(VIEW==="home")render()}})
     .catch(e=>{if(e.message==="wrong_login"){delete S.accounts[p.serial];signOut("تغيّر رمزكِ. ادخلي بالرمز الجديد من معلمتكِ.")}});
 })();
 </script>
